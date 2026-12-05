@@ -347,19 +347,28 @@ html, body, #app {
 .legend-title {
   font-family: var(--serif); font-size: 12px; font-weight: 700;
   color: var(--ink-dark); margin-bottom: 5px; letter-spacing: 1px;
+  display: flex; align-items: baseline; gap: 8px;
+}
+.legend-sub {
+  font-family: var(--sans); font-size: 10.5px; font-weight: 400;
+  color: var(--ink-soft); letter-spacing: 0;
 }
 .legend-grid {
-  display: grid; grid-template-columns: repeat(3, auto); gap: 5px 12px;
-  font-size: 11.5px; color: var(--ink-mid);
+  display: grid; grid-template-columns: repeat(5, auto); gap: 4px 10px;
+  font-size: 11px; color: var(--ink-mid);
 }
-.legend-grid span { display: inline-flex; align-items: center; gap: 5px; }
-.lg-dot { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+.legend-grid span { display: inline-flex; align-items: center; gap: 4px; }
+.lg-dot { width: 9px; height: 9px; display: inline-block; border-radius: 2px; flex-shrink: 0; }
 .lg-prefecture { background: var(--vermilion); border: 1.5px solid #f5d8ce; }
+.lg-mountain { background: var(--qinglv); clip-path: polygon(50% 8%, 95% 92%, 5% 92%); }
 .lg-pavilion { background: #b57c24; border-radius: 50%; }
 .lg-temple { background: var(--purple-temple); border-radius: 50%; }
-.lg-mountain { background: var(--qinglv); clip-path: polygon(50% 8%, 95% 92%, 5% 92%); }
-.lg-water { background: var(--azurite); border-radius: 50%; }
-.lg-pass { background: var(--pass-slate); }
+.lg-water { background: #206b8e; border-radius: 50%; }
+.lg-lake_island { background: #1c7c8c; border-radius: 50%; border: 1.5px solid #d7f2f5; }
+.lg-pass { background: var(--pass-slate); transform: rotate(45deg); width: 8px; height: 8px; }
+.lg-bridge_ferry { background: #8c5a2b; border-radius: 50% 50% 2px 2px; }
+.lg-heritage { background: #9c3f4a; border-radius: 2px; }
+.lg-geology_cave { background: #5d6b3b; clip-path: polygon(20% 10%, 80% 10%, 100% 90%, 0% 90%); }
 
 #coords-hud {
   position: absolute; left: 14px; top: 12px;

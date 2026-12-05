@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>大清山川府州 · 历代诗词舆图（中国山川诗词地图系列 · 第一卷）</title>
   <link rel="stylesheet" href="./assets/maplibre-gl.css" />
-  <link rel="stylesheet" href="./styles.css?v=2" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <div id="app">
@@ -45,8 +45,8 @@
     <div id="workspace">
       <aside id="sidebar">
         <div class="stats-strip">
-          <div class="stat-cell"><strong id="st-sites">156</strong><span>名胜府州</span></div>
-          <div class="stat-cell"><strong id="st-poems">239</strong><span>历代诗词</span></div>
+          <div class="stat-cell"><strong id="st-sites">467</strong><span>府州地标</span></div>
+          <div class="stat-cell"><strong id="st-poems">1853</strong><span>历代诗词</span></div>
           <div class="stat-cell"><strong id="st-seats">301</strong><span>清代治所</span></div>
           <div class="stat-cell"><strong id="st-rivers">2458</strong><span>1820水系</span></div>
         </div>
@@ -106,6 +106,7 @@
           <div class="card">
             <h3>清代 1820 山川与舆图图层</h3>
             <div class="toggle-list">
+              <label><input type="checkbox" id="toggle-lod-mode" checked /> <i class="sw sw-prov"></i> 远景仅标府州，放大后渐显九类地标</label>
               <label><input type="checkbox" data-layer="hillshade" checked /> <i class="sw sw-dem"></i> 真实山体晕渲（青绿/水墨 DEM）</label>
               <label><input type="checkbox" data-layer="rivers" checked /> <i class="sw sw-river"></i> 清代 1820 历史水系与京杭大运河</label>
               <label><input type="checkbox" data-layer="lakes" checked /> <i class="sw sw-lake"></i> 清代 1820 历史湖泊（八百里洞庭等）</label>
@@ -164,19 +165,23 @@
 
         <!-- Classical Map Legend -->
         <div id="map-legend">
-          <div class="legend-title">舆图图例</div>
+          <div class="legend-title">舆图图例 <small class="legend-sub">远景显府州 · 拉近显九类地标</small></div>
           <div class="legend-grid">
             <span><i class="lg-dot lg-prefecture"></i>清代府州城</span>
+            <span><i class="lg-dot lg-mountain"></i>名山峰岭</span>
             <span><i class="lg-dot lg-pavilion"></i>名楼亭阁</span>
             <span><i class="lg-dot lg-temple"></i>名寺观院</span>
-            <span><i class="lg-dot lg-mountain"></i>五岳名山</span>
-            <span><i class="lg-dot lg-water"></i>江河湖津</span>
-            <span><i class="lg-dot lg-pass"></i>雄关古道</span>
+            <span><i class="lg-dot lg-water"></i>江河瀑泉</span>
+            <span><i class="lg-dot lg-lake_island"></i>名湖海岛</span>
+            <span><i class="lg-dot lg-pass"></i>雄关古驿</span>
+            <span><i class="lg-dot lg-bridge_ferry"></i>古渡名桥</span>
+            <span><i class="lg-dot lg-heritage"></i>古迹园林</span>
+            <span><i class="lg-dot lg-geology_cave"></i>石窟奇观</span>
           </div>
         </div>
 
-        <!-- Coordinates & Zoom HUD -->
-        <div id="coords-hud">东经 108.94° · 北纬 34.26° · 缩放 4.2</div>
+        <!-- Coordinates & Zoom LOD HUD -->
+        <div id="coords-hud">东经 106.50° · 北纬 34.40° · 缩放 3.9 ｜ 远景：仅标清代府州（放大至 6.0+ 渐显地标）</div>
 
         <!-- Right Poetry Appreciation Scroll Drawer -->
         <aside id="poetry-drawer" aria-hidden="true">
@@ -216,6 +221,11 @@
 
             <div id="d-poems" class="poems-list"></div>
 
+            <div id="d-pref-landmarks-wrap" class="nearby-section" hidden>
+              <h4>本府境内诗史地标（点击拉近细览）</h4>
+              <div id="d-pref-landmarks" class="nearby-grid"></div>
+            </div>
+
             <div class="nearby-section">
               <h4>周边诗史名胜</h4>
               <div id="d-nearby" class="nearby-grid"></div>
@@ -227,6 +237,6 @@
   </div>
 
   <script src="./assets/maplibre-gl.js"></script>
-  <script src="./app.js?v=2"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>
