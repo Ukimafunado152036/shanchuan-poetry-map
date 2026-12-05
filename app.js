@@ -1,0 +1,1336 @@
+// 大清山川府州 · 历代诗词舆图 — MapLibre GL JS 交互引擎（免 Token · 离线可用）
+// 兼容本地 HTTP 服务与单文件离线 HTML（自动检测 window.__EMBEDDED_PACKAGE__）
+
+const DATA_URL = "./data/qing_shanchuan_poetry.json";
+const HISTORY_MAP_URL = "./data/qing_shanchuan_poetry.history-map.json";
+const GEOJSON_URL = "./data/qing_shanchuan_poetry.geojson";
+
+const REGION_JUMPS = [
+  { name: "九州全国全图", center: [105.2, 35.2], zoom: 3.7 },
+  { name: "江南吴越 · 运河", center: [119.5, 31.0], zoom: 6.4 },
+  { name: "荆楚湖广 · 江湖", center: [113.0, 29.8], zoom: 6.2 },
+  { name: "齐鲁中原 · 河洛", center: [115.4, 35.6], zoom: 6.0 },
+  { name: "关中秦陇 · 三晋", center: [109.2, 35.8], zoom: 5.8 },
+  { name: "巴蜀天府 · 三峡", center: [106.2, 30.5], zoom: 6.0 },
+  { name: "赣鄱闽台 · 东南", center: [117.6, 26.2], zoom: 6.0 },
+  { name: "岭南百越 · 琼崖", center: [112.2, 23.0], zoom: 6.0 },
+  { name: "西域朔漠 · 丝路", center: [92.5, 40.5], zoom: 4.8 },
+  { name: "京畿燕赵 · 关东", center: [120.5, 41.5], zoom: 5.3 },
+  { name: "云贵高原 · 苍洱", center: [103.5, 25.8], zoom: 6.0 },
+  { name: "雪域青藏 · 昆仑", center: [91.5, 32.5], zoom: 5.0 },
+];
+
+const ERA_ORDER = ["全部", "先秦两汉", "魏晋南北朝", "唐", "宋", "元明清"];
+const CAT_ORDER = ["all", "prefecture", "pavilion", "temple", "mountain", "water", "pass"];
+
+let pkg = null;
+let allSites = [];
+let siteById = new Map();
+let filteredSites = [];
+
+const state = {
+  theme: "qinglv",
+  is3D: false,
+  modernOpacity: 0,
+  peeking: false,
+  category: "all",
+  era: "全部",
+  region: "all",
+  query: "",
+  selectedId: null,
+  verticalReading: false,
+  activeTour: null,
+  tourIndex: 0,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function haversineKm(lon1, lat1, lon2, lat2) {
+  const R = 6371;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+// ===== Draw crisp HiDPI classical Chinese map icons onto offscreen Canvas =====
+function registerClassicalIcons(map) {
+  const makeIcon = (name, drawFn, size = 48) => {
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext("2d");
+    drawFn(ctx, size);
+    const imgData = ctx.getImageData(0, 0, size, size);
+    if (map.hasImage(name)) map.removeImage(name);
+    map.addImage(name, imgData, { pixelRatio: 2 });
+  };
+
+  // 1a. Imperial / Provincial Capital Prefecture (双框朱砂城印)
+  makeIcon("ico-prefecture-1", (ctx, s) => {
+    const p = 7;
+    ctx.shadowColor = "rgba(25,18,12,0.35)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#b4362a";
+    ctx.fillRect(p, p, s - 2 * p, s - 2 * p);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fdf6e4";
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(p + 1, p + 1, s - 2 * p - 2, s - 2 * p - 2);
+    ctx.strokeStyle = "#f4d3a1";
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(p + 6, p + 6, s - 2 * (p + 6), s - 2 * (p + 6));
+    ctx.fillStyle = "#fff8e8";
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 1b. Regular Qing Prefecture / Zhilizhou (方形朱砂城印)
+  makeIcon("ico-prefecture-2", (ctx, s) => {
+    const p = 10;
+    ctx.shadowColor = "rgba(25,18,12,0.3)";
+    ctx.shadowBlur = 3;
+    ctx.fillStyle = "#c03e30";
+    ctx.fillRect(p, p, s - 2 * p, s - 2 * p);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fdf6e4";
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(p + 1, p + 1, s - 2 * p - 2, s - 2 * p - 2);
+    ctx.fillStyle = "#fdf6e4";
+    ctx.fillRect(s / 2 - 4, s / 2 - 4, 8, 8);
+  });
+
+  // 2. Famous Pavilion / Tower (鎏金重檐楼阁印)
+  makeIcon("ico-pavilion", (ctx, s) => {
+    ctx.shadowColor = "rgba(25,18,12,0.32)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#b67b22";
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fff8e6";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Stylized double eaves pavilion
+    ctx.fillStyle = "#fff9ec";
+    ctx.beginPath();
+    ctx.moveTo(s / 2, 12);
+    ctx.lineTo(s / 2 + 10, 20);
+    ctx.lineTo(s / 2 - 10, 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(s / 2 - 8, 22);
+    ctx.lineTo(s / 2 + 8, 22);
+    ctx.lineTo(s / 2 + 12, 27);
+    ctx.lineTo(s / 2 - 12, 27);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(s / 2 - 6, 27, 12, 7);
+  });
+
+  // 3. Temple / Academy (古刹宝塔印)
+  makeIcon("ico-temple", (ctx, s) => {
+    ctx.shadowColor = "rgba(25,18,12,0.32)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#6f4178";
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, 15.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fbf4e6";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Stylized 3-tier pagoda silhouette
+    ctx.fillStyle = "#fff8ec";
+    ctx.fillRect(s / 2 - 1.2, 11, 2.4, 5);
+    [
+      [16, 12],
+      [21, 17],
+      [27, 22],
+    ].forEach(([y, w]) => {
+      ctx.beginPath();
+      ctx.moveTo(s / 2, y - 3);
+      ctx.lineTo(s / 2 + w / 2, y + 2);
+      ctx.lineTo(s / 2 - w / 2, y + 2);
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.fillRect(s / 2 - 5, 29, 10, 5);
+  });
+
+  // 4. Sacred Mountain (石绿三峰山岳印)
+  makeIcon("ico-mountain", (ctx, s) => {
+    ctx.shadowColor = "rgba(20,35,30,0.35)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#2b6855";
+    ctx.beginPath();
+    ctx.moveTo(s / 2, 8);
+    ctx.lineTo(s - 7, s - 10);
+    ctx.lineTo(7, s - 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#f9f3e2";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Inner snow/mist ridge highlight
+    ctx.fillStyle = "#f6efe0";
+    ctx.beginPath();
+    ctx.moveTo(s / 2, 13);
+    ctx.lineTo(s / 2 + 5, 22);
+    ctx.lineTo(s / 2, 19.5);
+    ctx.lineTo(s / 2 - 5, 22);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // 5. Famous River / Lake / Ferry (石青水波印)
+  makeIcon("ico-water", (ctx, s) => {
+    ctx.shadowColor = "rgba(18,34,42,0.32)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#236c8f";
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#f9f5ea";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Stylized double waves
+    ctx.strokeStyle = "#fffaf0";
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    [21, 27].forEach((y) => {
+      ctx.beginPath();
+      ctx.moveTo(14, y);
+      ctx.quadraticCurveTo(19, y - 4, 24, y);
+      ctx.quadraticCurveTo(29, y + 4, 34, y);
+      ctx.stroke();
+    });
+  });
+
+  // 6. Strategic Pass (玄铁城堞雄关印)
+  makeIcon("ico-pass", (ctx, s) => {
+    const cx = s / 2;
+    ctx.shadowColor = "rgba(15,18,22,0.35)";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#3e4752";
+    ctx.beginPath();
+    ctx.moveTo(cx, 8);
+    ctx.lineTo(s - 8, cx);
+    ctx.lineTo(cx, s - 8);
+    ctx.lineTo(8, cx);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#f7eedb";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Gate arch
+    ctx.fillStyle = "#f9f2e3";
+    ctx.fillRect(cx - 6, cx - 4, 12, 9);
+    ctx.fillStyle = "#3e4752";
+    ctx.beginPath();
+    ctx.arc(cx, cx + 5, 3.2, Math.PI, 0);
+    ctx.fill();
+  });
+}
+
+// ===== Build MapLibre Style (Zero Token · Classical Blue-Green + Real DEM Hillshade) =====
+function buildInitialStyle() {
+  return {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources: {
+      osm_raster: {
+        type: "raster",
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        attribution: "© OpenStreetMap contributors",
+      },
+      esri_sat: {
+        type: "raster",
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        ],
+        tileSize: 256,
+        attribution: "Esri World Imagery",
+      },
+      terrarium_dem: {
+        type: "raster-dem",
+        tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+        encoding: "terrarium",
+        tileSize: 256,
+        maxzoom: 14,
+      },
+      east_asia_land: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      qing_provinces: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      qing_province_labels: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      qing_prefectures: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      qing_prefecture_seats: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      rivers: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      lakes: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      mountains_wall: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      geo_labels: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      sites: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      selected_site: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      tour_route: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      tour_stops: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    },
+    layers: [
+      // 1. Classical Sea / Ocean Background
+      { id: "bg-sea", type: "background", paint: { "background-color": "#c0d6d9" } },
+
+      // 2. Surrounding East Asia Landmass (muted antique scroll tone)
+      {
+        id: "land-east-asia",
+        type: "fill",
+        source: "east_asia_land",
+        paint: { "fill-color": "#e5decb", "fill-outline-color": "#c4bba4" },
+      },
+
+      // 3. Official CHGIS 1820 Qing Dynasty Empire & Province Fill
+      {
+        id: "qing-prov-fill",
+        type: "fill",
+        source: "qing_provinces",
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "zone"],
+            "proper18", "#f3ebd7",
+            "manchuria", "#eee5ce",
+            "#ece4cd",
+          ],
+          "fill-opacity": 0.96,
+        },
+      },
+
+      // 4. Real-World Elevation Relief Hillshade styled in Classical Blue-Green (青绿山水)
+      {
+        id: "dem-hillshade",
+        type: "hillshade",
+        source: "terrarium_dem",
+        paint: {
+          "hillshade-shadow-color": "#2b565c",
+          "hillshade-highlight-color": "#fbf6e8",
+          "hillshade-accent-color": "#4f7c66",
+          "hillshade-exaggeration": 0.68,
+          "hillshade-illumination-direction": 315,
+        },
+      },
+
+      // 5. Modern Basemap Reference Layers (Opacity 0 by default; slider / Space key reveals them!)
+      {
+        id: "modern-osm",
+        type: "raster",
+        source: "osm_raster",
+        paint: { "raster-opacity": 0 },
+      },
+      {
+        id: "modern-sat",
+        type: "raster",
+        source: "esri_sat",
+        paint: { "raster-opacity": 0 },
+      },
+
+      // 6. Qing 1820 Prefecture Polygons (314 prefectures — subtle dashed borders, toggleable)
+      {
+        id: "qing-pref-border",
+        type: "line",
+        source: "qing_prefectures",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#947c5d",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.5, 8, 1.2],
+          "line-dasharray": [3, 2],
+          "line-opacity": 0.55,
+        },
+      },
+
+      // 7. Qing 1820 Province Borders (subtle antique cinnabar-sepia)
+      {
+        id: "qing-prov-border",
+        type: "line",
+        source: "qing_provinces",
+        paint: {
+          "line-color": "#9a664b",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.9, 7, 1.8],
+          "line-opacity": 0.72,
+        },
+      },
+
+      // 8. Qing 1820 Historic Lakes (expansive historical Dongting, Poyang, Taihu, Qinghai...)
+      {
+        id: "lakes-fill",
+        type: "fill",
+        source: "lakes",
+        paint: { "fill-color": "#87bac6", "fill-opacity": 0.92 },
+      },
+      {
+        id: "lakes-outline",
+        type: "line",
+        source: "lakes",
+        paint: { "line-color": "#4b8394", "line-width": 0.9, "line-opacity": 0.85 },
+      },
+
+      // 9. Qing 1820 Historic Rivers (Tier 3 -> Tier 2 -> Tier 1 -> Grand Canal)
+      {
+        id: "rivers-t3",
+        type: "line",
+        source: "rivers",
+        minzoom: 5.2,
+        filter: ["==", ["get", "tier"], 3],
+        paint: {
+          "line-color": "#6ba3b8",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 5.2, 0.6, 9, 1.4],
+          "line-opacity": 0.7,
+        },
+      },
+      {
+        id: "rivers-t2",
+        type: "line",
+        source: "rivers",
+        filter: ["all", ["==", ["get", "tier"], 2], ["==", ["get", "rtype"], "river"]],
+        paint: {
+          "line-color": "#4588a4",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3.5, 0.8, 7, 1.8, 10, 2.8],
+          "line-opacity": 0.84,
+        },
+      },
+      {
+        id: "rivers-t1",
+        type: "line",
+        source: "rivers",
+        filter: ["all", ["==", ["get", "tier"], 1], ["==", ["get", "rtype"], "river"]],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#266c8c",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3.2, 1.6, 6, 2.7, 10, 4.2],
+          "line-opacity": 0.95,
+        },
+      },
+      {
+        id: "rivers-canal",
+        type: "line",
+        source: "rivers",
+        filter: ["==", ["get", "rtype"], "canal"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#1a5c7a",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.8, 8, 3.2],
+          "line-dasharray": [4, 1.5],
+          "line-opacity": 0.95,
+        },
+      },
+      // Optional post-1855 modern Yellow River comparison line
+      {
+        id: "modern-yellow-river",
+        type: "line",
+        source: "rivers",
+        filter: ["==", ["get", "rtype"], "modern_yellow"],
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#d48422",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2.0, 8, 3.4],
+          "line-dasharray": [5, 3],
+          "line-opacity": 0.9,
+        },
+      },
+
+      // 10. Mountain Range Spines (invisible guide for curved cartographic labels over real DEM relief) & Great Wall
+      {
+        id: "mountain-ranges-line",
+        type: "line",
+        source: "mountains_wall",
+        filter: ["==", ["get", "kind"], "mountain_range"],
+        paint: {
+          "line-color": "#4f6b5b",
+          "line-width": 1,
+          "line-opacity": 0.0,
+        },
+      },
+      {
+        id: "great-wall-base",
+        type: "line",
+        source: "mountains_wall",
+        filter: ["==", ["get", "kind"], "great_wall"],
+        paint: {
+          "line-color": "#6f4e2e",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3.5, 2.2, 7, 3.8],
+          "line-opacity": 0.82,
+        },
+      },
+      {
+        id: "great-wall-crenel",
+        type: "line",
+        source: "mountains_wall",
+        filter: ["==", ["get", "kind"], "great_wall"],
+        paint: {
+          "line-color": "#f3e6ca",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3.5, 1.0, 7, 1.8],
+          "line-dasharray": [2, 2],
+          "line-opacity": 0.85,
+        },
+      },
+
+      // 11. Cartographic Labels (Seas, Major Rivers, Mountain Ranges, Qing Provinces)
+      {
+        id: "mountain-ranges-label",
+        type: "symbol",
+        source: "mountains_wall",
+        filter: ["==", ["get", "kind"], "mountain_range"],
+        layout: {
+          "symbol-placement": "line-center",
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 3.5, 11, 6, 13.5],
+          "text-letter-spacing": 0.35,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#395749",
+          "text-halo-color": "rgba(246,240,226,0.82)",
+          "text-halo-width": 1.6,
+        },
+      },
+      {
+        id: "geo-labels-layer",
+        type: "symbol",
+        source: "geo_labels",
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": [
+            "match",
+            ["get", "ltype"],
+            "sea", 14,
+            "plateau_label", 13,
+            11.5,
+          ],
+          "text-letter-spacing": ["match", ["get", "ltype"], "sea", 0.45, 0.2],
+          "text-optional": true,
+        },
+        paint: {
+          "text-color": [
+            "match",
+            ["get", "ltype"],
+            "sea", "#3d6e7e",
+            "river_label", "#1f5f7e",
+            "#7a6a52",
+          ],
+          "text-halo-color": "rgba(246,240,226,0.75)",
+          "text-halo-width": 1.4,
+        },
+      },
+      {
+        id: "qing-prov-labels",
+        type: "symbol",
+        source: "qing_province_labels",
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 3.5, 12, 6, 15],
+          "text-letter-spacing": 0.3,
+          "text-optional": true,
+        },
+        paint: {
+          "text-color": "rgba(130, 62, 46, 0.65)",
+          "text-halo-color": "rgba(246,240,226,0.75)",
+          "text-halo-width": 1.5,
+        },
+      },
+
+      // 12. Optional All 301 CHGIS 1820 Qing Prefecture Background Seats
+      {
+        id: "qing-all-seats-dot",
+        type: "circle",
+        source: "qing_prefecture_seats",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 2.5, 8, 4.5],
+          "circle-color": "#614e3d",
+          "circle-stroke-color": "#f9f3e3",
+          "circle-stroke-width": 1,
+          "circle-opacity": 0.85,
+        },
+      },
+      {
+        id: "qing-all-seats-label",
+        type: "symbol",
+        source: "qing_prefecture_seats",
+        minzoom: 5.8,
+        layout: {
+          visibility: "none",
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 10.5,
+          "text-offset": [0, 0.9],
+          "text-anchor": "top",
+          "text-optional": true,
+        },
+        paint: {
+          "text-color": "#5d4c3c",
+          "text-halo-color": "rgba(248,243,230,0.9)",
+          "text-halo-width": 1.3,
+        },
+      },
+
+      // 13. Active Poetic Tour Route & Numbered Stops
+      {
+        id: "tour-route-glow",
+        type: "line",
+        source: "tour_route",
+        paint: {
+          "line-color": "#f6d78a",
+          "line-width": 6,
+          "line-opacity": 0.45,
+        },
+      },
+      {
+        id: "tour-route-line",
+        type: "line",
+        source: "tour_route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#b4362a",
+          "line-width": 2.8,
+          "line-dasharray": [3, 2],
+        },
+      },
+      {
+        id: "tour-stops-circle",
+        type: "circle",
+        source: "tour_stops",
+        paint: {
+          "circle-radius": 11,
+          "circle-color": "#b4362a",
+          "circle-stroke-color": "#fae2a8",
+          "circle-stroke-width": 2.2,
+        },
+      },
+
+      // 14. Selected Site Luminous Vermilion Halo Ring
+      {
+        id: "selected-halo",
+        type: "circle",
+        source: "selected_site",
+        paint: {
+          "circle-radius": 20,
+          "circle-color": "rgba(180, 54, 42, 0.16)",
+          "circle-stroke-color": "#b4362a",
+          "circle-stroke-width": 2.5,
+        },
+      },
+
+      // 15. Curated Poetry Spotlight Markers (156 Verified Qing Sites & Landmarks)
+      {
+        id: "sites-symbol",
+        type: "symbol",
+        source: "sites",
+        layout: {
+          "icon-image": [
+            "case",
+            ["all", ["==", ["get", "category"], "prefecture"], ["==", ["get", "tier"], 1]], "ico-prefecture-1",
+            ["==", ["get", "category"], "prefecture"], "ico-prefecture-2",
+            ["==", ["get", "category"], "pavilion"], "ico-pavilion",
+            ["==", ["get", "category"], "temple"], "ico-temple",
+            ["==", ["get", "category"], "mountain"], "ico-mountain",
+            ["==", ["get", "category"], "water"], "ico-water",
+            "ico-pass",
+          ],
+          "icon-size": [
+            "interpolate", ["linear"], ["zoom"],
+            3.2, ["match", ["get", "tier"], 1, 0.72, 2, 0.56, 0.45],
+            6.0, ["match", ["get", "tier"], 1, 0.96, 2, 0.82, 0.72],
+            9.0, 1.05,
+          ],
+          "icon-allow-overlap": true,
+          "symbol-sort-key": ["get", "tier"],
+          "text-field": ["get", "map_label"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": [
+            "interpolate", ["linear"], ["zoom"],
+            3.5, ["match", ["get", "tier"], 1, 12.2, 2, 10.5, 9.5],
+            6.5, ["match", ["get", "tier"], 1, 13.8, 2, 12.2, 11.2],
+          ],
+          "text-offset": [0, 1.15],
+          "text-anchor": "top",
+          "text-optional": true,
+          "text-padding": 3,
+        },
+        paint: {
+          "text-color": [
+            "match",
+            ["get", "category"],
+            "prefecture", "#6e1c15",
+            "pavilion", "#72490d",
+            "temple", "#4c2654",
+            "mountain", "#1c4a3c",
+            "water", "#174b66",
+            "#2d343d",
+          ],
+          "text-halo-color": "rgba(252, 248, 236, 0.94)",
+          "text-halo-width": 1.8,
+        },
+      },
+    ],
+  };
+}
+
+// ===== Initialize MapLibre GL JS (localIdeographFontFamily guarantees 100% offline CJK rendering!) =====
+const map = new maplibregl.Map({
+  container: "map",
+  style: buildInitialStyle(),
+  center: [106.5, 34.4],
+  zoom: 3.9,
+  minZoom: 2.8,
+  maxZoom: 15.5,
+  pitch: 0,
+  localIdeographFontFamily:
+    "'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', 'Microsoft YaHei', serif",
+});
+
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }), "bottom-right");
+
+const hoverPopup = new maplibregl.Popup({
+  closeButton: false,
+  closeOnClick: false,
+  offset: 16,
+});
+
+// ===== Theme & Modern Reference Overlay Logic =====
+function applyVisualTheme() {
+  const theme = state.theme;
+  const effectiveModernOp = state.peeking ? 1.0 : state.modernOpacity / 100;
+
+  if (theme === "osm") {
+    map.setPaintProperty("modern-osm", "raster-opacity", 0.94);
+    map.setPaintProperty("modern-sat", "raster-opacity", 0);
+    map.setLayoutProperty("dem-hillshade", "visibility", "none");
+    return;
+  }
+  if (theme === "satellite") {
+    map.setPaintProperty("modern-osm", "raster-opacity", 0);
+    map.setPaintProperty("modern-sat", "raster-opacity", 0.95);
+    map.setLayoutProperty("dem-hillshade", "visibility", "none");
+    return;
+  }
+
+  // Classical themes (qinglv / shuimo) + optional modern peek/overlay
+  map.setPaintProperty("modern-osm", "raster-opacity", effectiveModernOp);
+  map.setPaintProperty("modern-sat", "raster-opacity", 0);
+
+  const demChecked = document.querySelector('input[data-layer="hillshade"]')?.checked ?? true;
+  map.setLayoutProperty("dem-hillshade", "visibility", demChecked ? "visible" : "none");
+
+  if (theme === "qinglv") {
+    map.setPaintProperty("bg-sea", "background-color", "#c0d6d9");
+    map.setPaintProperty("land-east-asia", "fill-color", "#e5decb");
+    map.setPaintProperty("qing-prov-fill", "fill-color", [
+      "match", ["get", "zone"], "proper18", "#f3ebd7", "manchuria", "#eee5ce", "#ece4cd",
+    ]);
+    map.setPaintProperty("dem-hillshade", "hillshade-shadow-color", "#2b565c");
+    map.setPaintProperty("dem-hillshade", "hillshade-highlight-color", "#fbf6e8");
+    map.setPaintProperty("dem-hillshade", "hillshade-accent-color", "#4f7c66");
+    map.setPaintProperty("rivers-t1", "line-color", "#266c8c");
+    map.setPaintProperty("lakes-fill", "fill-color", "#87bac6");
+  } else {
+    // 水墨舆图风 (Ink-Wash Classical Atlas)
+    map.setPaintProperty("bg-sea", "background-color", "#d2d9dc");
+    map.setPaintProperty("land-east-asia", "fill-color", "#e9e7e0");
+    map.setPaintProperty("qing-prov-fill", "fill-color", [
+      "match", ["get", "zone"], "proper18", "#f6f4ee", "manchuria", "#f1efe8", "#eeece5",
+    ]);
+    map.setPaintProperty("dem-hillshade", "hillshade-shadow-color", "#3e464b");
+    map.setPaintProperty("dem-hillshade", "hillshade-highlight-color", "#ffffff");
+    map.setPaintProperty("dem-hillshade", "hillshade-accent-color", "#6e777b");
+    map.setPaintProperty("rivers-t1", "line-color", "#3e5e70");
+    map.setPaintProperty("lakes-fill", "fill-color", "#9fb4be");
+  }
+}
+
+function toggle3DTerrain() {
+  state.is3D = !state.is3D;
+  $("#btn-3d").classList.toggle("active", state.is3D);
+  if (state.is3D) {
+    map.setTerrain({ source: "terrarium_dem", exaggeration: 2.2 });
+    map.easeTo({ pitch: 48, duration: 750 });
+  } else {
+    map.setTerrain(null);
+    map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+  }
+}
+
+// ===== Filtering & Rendering Site List =====
+function applyFilters() {
+  const q = state.query.trim().toLowerCase();
+  filteredSites = allSites.filter((feat) => {
+    const p = feat.properties;
+    if (state.category !== "all" && p.category !== state.category) return false;
+    if (state.era !== "全部" && !p.eras.includes(state.era)) return false;
+    if (state.region !== "all" && p.region !== state.region) return false;
+    if (q) {
+      const hay = [
+        p.name,
+        p.subtitle,
+        p.qing_province,
+        p.qing_prefecture,
+        p.modern_location,
+        ...(p.ancient_names || []),
+        ...(p.authors || []),
+        ...(p.poems || []).map((pm) => `${pm.title} ${pm.author} ${pm.famous_line} ${pm.lines.join(" ")}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (map.getSource("sites")) {
+    map.getSource("sites").setData({ type: "FeatureCollection", features: filteredSites });
+  }
+  $("#filter-count").textContent = `共 ${filteredSites.length} / ${allSites.length} 处`;
+  renderSiteList();
+}
+
+function renderSiteList() {
+  const box = $("#site-list");
+  if (!filteredSites.length) {
+    box.innerHTML = `<div style="padding:18px;text-align:center;color:#7a6f5d;font-size:12.5px;">未找到符合条件的名胜或诗词，试试清空筛选或搜索“李白”“金陵”“黄鹤楼”。</div>`;
+    return;
+  }
+  const catColors = pkg.categories;
+  box.innerHTML = filteredSites
+    .map((f) => {
+      const p = f.properties;
+      const c = catColors[p.category]?.color || "#b4362a";
+      const sel = p.id === state.selectedId ? "selected" : "";
+      return `
+        <div class="site-item ${sel}" data-id="${escapeHtml(p.id)}" style="border-left-color:${c}">
+          <div class="site-item-top">
+            <span class="site-item-name">${escapeHtml(p.name)}</span>
+            <span class="site-item-badge">${p.poem_count} 首</span>
+          </div>
+          <div class="site-item-meta">${escapeHtml(p.qing_province)} · ${escapeHtml(p.qing_prefecture)}</div>
+          <div class="site-item-quote">「${escapeHtml(p.lead_famous_line)}」</div>
+        </div>`;
+    })
+    .join("");
+
+  box.querySelectorAll(".site-item").forEach((el) => {
+    el.onclick = () => selectSite(el.dataset.id, true);
+  });
+}
+
+// ===== Open Right Poetry Appreciation Scroll Drawer =====
+function highlightPoemLine(line, famousLine) {
+  if (!famousLine) return false;
+  const cleanLine = line.replace(/[，。？！；、：“”（）《》【】\s]/g, "");
+  const cleanFam = famousLine.replace(/[，。？！；、：“”（）《》【】\s…]/g, "");
+  if (cleanLine.length < 4) return false;
+  return cleanFam.includes(cleanLine) || cleanLine.includes(cleanFam.slice(0, 8));
+}
+
+function selectSite(siteId, fly = true) {
+  const feat = siteById.get(siteId);
+  if (!feat) return;
+  state.selectedId = siteId;
+  const p = feat.properties;
+  const [lon, lat] = feat.geometry.coordinates;
+
+  if (map.getSource("selected_site")) {
+    map.getSource("selected_site").setData({ type: "FeatureCollection", features: [feat] });
+  }
+  if (fly) {
+    const targetZoom = Math.max(map.getZoom(), 6.3);
+    map.flyTo({ center: [lon, lat], zoom: Math.min(targetZoom, 8.8), speed: 1.35, curve: 1.25 });
+  }
+
+  // Highlight active item in sidebar
+  $$(".site-item").forEach((el) => el.classList.toggle("selected", el.dataset.id === siteId));
+
+  // Populate Poetry Scroll Drawer
+  const catMeta = pkg.categories[p.category];
+  $("#d-cat-badge").textContent = catMeta?.label || p.category_label;
+  $("#d-cat-badge").style.background = catMeta?.color || "#b4362a";
+  $("#d-region-badge").textContent = p.region;
+  $("#d-name").textContent = p.name;
+  $("#d-subtitle").textContent = p.subtitle;
+
+  const elevEl = $("#d-elev");
+  if (p.elevation_m) {
+    elevEl.textContent = `海拔 ${p.elevation_m} m`;
+    elevEl.hidden = false;
+  } else {
+    elevEl.hidden = true;
+  }
+
+  $("#d-qing").textContent = `${p.qing_province} · ${p.qing_prefecture}`;
+  $("#d-rank").textContent = p.qing_rank;
+  $("#d-aliases").innerHTML = (p.ancient_names || [])
+    .map((a) => `<span class="alias-tag">${escapeHtml(a)}</span>`)
+    .join("");
+  $("#d-modern").textContent = `${p.modern_location}（${lon.toFixed(3)}°E, ${lat.toFixed(3)}°N）`;
+  $("#d-summary").textContent = p.summary;
+  $("#d-poem-count").textContent = `收录 ${p.poems.length} 篇`;
+
+  // Render poems (matching active era first if filtered)
+  const sortedPoems = [...p.poems].sort((a, b) => {
+    const ma = state.era !== "全部" && a.era_group === state.era ? 0 : 1;
+    const mb = state.era !== "全部" && b.era_group === state.era ? 0 : 1;
+    return ma - mb;
+  });
+
+  const poemsBox = $("#d-poems");
+  poemsBox.classList.toggle("vertical", state.verticalReading);
+  poemsBox.innerHTML = sortedPoems
+    .map((pm) => {
+      const linesHtml = pm.lines
+        .map((ln) => {
+          const isHl = highlightPoemLine(ln, pm.famous_line);
+          return `<div class="line ${isHl ? "hl" : ""}">${escapeHtml(ln)}</div>`;
+        })
+        .join("");
+      return `
+        <article class="poem-card">
+          <div class="poem-head">
+            <span class="poem-title">《${escapeHtml(pm.title)}》</span>
+            <span class="poem-author">${escapeHtml(pm.dynasty)} · ${escapeHtml(pm.author)}</span>
+          </div>
+          <div class="poem-famous-banner">名句：${escapeHtml(pm.famous_line)}</div>
+          <div class="poem-body">${linesHtml}</div>
+          ${pm.note ? `<div class="poem-note">【笺注】${escapeHtml(pm.note)}</div>` : ""}
+        </article>`;
+    })
+    .join("");
+
+  // Compute 4 nearest neighboring poetry sites
+  const nearby = allSites
+    .filter((f) => f.properties.id !== siteId)
+    .map((f) => {
+      const [nl, na] = f.geometry.coordinates;
+      return { feat: f, km: haversineKm(lon, lat, nl, na) };
+    })
+    .sort((a, b) => a.km - b.km)
+    .slice(0, 4);
+
+  const nearbyBox = $("#d-nearby");
+  nearbyBox.innerHTML = nearby
+    .map(
+      ({ feat: nf, km }) => `
+      <button class="nearby-btn" data-id="${escapeHtml(nf.properties.id)}">
+        <strong>${escapeHtml(nf.properties.name)}</strong>
+        <span>${escapeHtml(nf.properties.category_label)} · 距约 ${Math.round(km)} km</span>
+      </button>`
+    )
+    .join("");
+  nearbyBox.querySelectorAll(".nearby-btn").forEach((b) => {
+    b.onclick = () => selectSite(b.dataset.id, true);
+  });
+
+  $("#drawer-scroll").scrollTop = 0;
+  $("#poetry-drawer").classList.add("open");
+  $("#poetry-drawer").setAttribute("aria-hidden", "false");
+}
+
+function closeDrawer() {
+  $("#poetry-drawer").classList.remove("open");
+  $("#poetry-drawer").setAttribute("aria-hidden", "true");
+}
+
+// ===== Curated Poetic Tour Itinerary Mode =====
+function startTour(tourId) {
+  const tour = pkg.tours.find((t) => t.id === tourId);
+  if (!tour) return;
+  state.activeTour = tour;
+  state.tourIndex = 0;
+
+  const coords = [];
+  const stopFeats = [];
+  tour.site_ids.forEach((sid, idx) => {
+    const f = siteById.get(sid);
+    if (!f) return;
+    coords.push(f.geometry.coordinates);
+    stopFeats.push({
+      type: "Feature",
+      properties: { step: idx + 1, id: sid, name: f.properties.name },
+      geometry: f.geometry,
+    });
+  });
+
+  map.getSource("tour_route").setData({
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: { title: tour.title }, geometry: { type: "LineString", coordinates: coords } }],
+  });
+  map.getSource("tour_stops").setData({ type: "FeatureCollection", features: stopFeats });
+
+  $$(".tour-card").forEach((c) => c.classList.toggle("active", c.dataset.tour === tourId));
+  $("#tour-banner").hidden = false;
+  $("#tour-banner-title").textContent = tour.title;
+  goTourStep(0);
+}
+
+function goTourStep(idx) {
+  if (!state.activeTour) return;
+  const total = state.activeTour.site_ids.length;
+  state.tourIndex = ((idx % total) + total) % total;
+  const sid = state.activeTour.site_ids[state.tourIndex];
+  $("#tour-banner-step").textContent = `第 ${state.tourIndex + 1} / ${total} 站`;
+  selectSite(sid, true);
+}
+
+function exitTour() {
+  state.activeTour = null;
+  $("#tour-banner").hidden = true;
+  $$(".tour-card").forEach((c) => c.classList.remove("active"));
+  map.getSource("tour_route").setData({ type: "FeatureCollection", features: [] });
+  map.getSource("tour_stops").setData({ type: "FeatureCollection", features: [] });
+}
+
+// ===== Build Sidebar Controls =====
+function populateUI() {
+  const st = pkg.stats;
+  $("#st-sites").textContent = st.total_sites;
+  $("#st-poems").textContent = st.total_poems;
+  $("#st-seats").textContent = st.total_qing_prefecture_seats;
+  $("#st-rivers").textContent = st.total_rivers;
+
+  // Category chips
+  const catBox = $("#cat-chips");
+  catBox.innerHTML = CAT_ORDER.map((cid) => {
+    if (cid === "all") {
+      return `<button class="chip active" data-cat="all">全部 (${st.total_sites})</button>`;
+    }
+    const meta = pkg.categories[cid];
+    const cnt = st.by_category[cid] || 0;
+    return `<button class="chip" data-cat="${cid}"><i class="dot" style="background:${meta.color}"></i>${meta.short} (${cnt})</button>`;
+  }).join("");
+  catBox.querySelectorAll(".chip").forEach((btn) => {
+    btn.onclick = () => {
+      state.category = btn.dataset.cat;
+      catBox.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b === btn));
+      applyFilters();
+    };
+  });
+
+  // Era chips
+  const eraBox = $("#era-chips");
+  eraBox.innerHTML = ERA_ORDER.map((era) => {
+    const label = era === "全部" ? "全时代" : `${era} (${st.by_era[era] || 0})`;
+    return `<button class="chip ${era === "全部" ? "active" : ""}" data-era="${era}">${label}</button>`;
+  }).join("");
+  eraBox.querySelectorAll(".chip").forEach((btn) => {
+    btn.onclick = () => {
+      state.era = btn.dataset.era;
+      eraBox.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b === btn));
+      applyFilters();
+      if (state.selectedId) selectSite(state.selectedId, false);
+    };
+  });
+
+  // Region dropdown
+  const regSel = $("#region-select");
+  Object.entries(st.by_region).forEach(([reg, cnt]) => {
+    const opt = document.createElement("option");
+    opt.value = reg;
+    opt.textContent = `${reg}（${cnt} 处）`;
+    regSel.appendChild(opt);
+  });
+  regSel.onchange = () => {
+    state.region = regSel.value;
+    applyFilters();
+  };
+
+  // Curated tours
+  const tourBox = $("#tour-list");
+  tourBox.innerHTML = pkg.tours
+    .map(
+      (t) => `
+      <div class="tour-card" data-tour="${escapeHtml(t.id)}">
+        <h4>${escapeHtml(t.title)}</h4>
+        <p>${escapeHtml(t.desc)}</p>
+        <span class="tour-stops-pill">共 ${t.site_ids.length} 站 · 点击启程</span>
+      </div>`
+    )
+    .join("");
+  tourBox.querySelectorAll(".tour-card").forEach((card) => {
+    card.onclick = () => startTour(card.dataset.tour);
+  });
+
+  // Region jump buttons
+  const jumpBox = $("#region-jumps");
+  jumpBox.innerHTML = REGION_JUMPS.map(
+    (j, i) => `<button class="jump-btn" data-idx="${i}">${escapeHtml(j.name)}</button>`
+  ).join("");
+  jumpBox.querySelectorAll(".jump-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const j = REGION_JUMPS[Number(btn.dataset.idx)];
+      map.flyTo({ center: j.center, zoom: j.zoom, speed: 1.3 });
+    };
+  });
+}
+
+// ===== File Download Helpers =====
+function downloadJSON(obj, filename) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function downloadExport(url, fallbackObj, filename) {
+  if (fallbackObj && window.__EMBEDDED_PACKAGE__) {
+    downloadJSON(fallbackObj, filename);
+    return;
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("fetch failed");
+    const data = await res.json();
+    downloadJSON(data, filename);
+  } catch {
+    if (fallbackObj) downloadJSON(fallbackObj, filename);
+  }
+}
+
+// ===== Wire Events =====
+function wireUIEvents() {
+  $("#btn-toggle-sidebar").onclick = () => {
+    $("#sidebar").classList.toggle("collapsed");
+    setTimeout(() => map.resize(), 260);
+  };
+
+  $$(".tab").forEach((t) => {
+    t.onclick = () => {
+      $$(".tab").forEach((x) => x.classList.toggle("active", x === t));
+      $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${t.dataset.tab}`));
+    };
+  });
+
+  const searchEl = $("#search-input");
+  const clearBtn = $("#btn-clear-search");
+  searchEl.oninput = () => {
+    state.query = searchEl.value;
+    clearBtn.hidden = !state.query;
+    applyFilters();
+  };
+  clearBtn.onclick = () => {
+    searchEl.value = "";
+    state.query = "";
+    clearBtn.hidden = true;
+    applyFilters();
+  };
+
+  $("#btn-reset-filters").onclick = () => {
+    state.category = "all";
+    state.era = "全部";
+    state.region = "all";
+    state.query = "";
+    searchEl.value = "";
+    clearBtn.hidden = true;
+    $("#region-select").value = "all";
+    $$("#cat-chips .chip").forEach((b) => b.classList.toggle("active", b.dataset.cat === "all"));
+    $$("#era-chips .chip").forEach((b) => b.classList.toggle("active", b.dataset.era === "全部"));
+    applyFilters();
+  };
+
+  $("#theme-select").onchange = (e) => {
+    state.theme = e.target.value;
+    applyVisualTheme();
+  };
+
+  $("#btn-3d").onclick = toggle3DTerrain;
+
+  const opSlider = $("#modern-opacity");
+  opSlider.oninput = () => {
+    state.modernOpacity = Number(opSlider.value);
+    $("#modern-opacity-val").textContent = `${state.modernOpacity}%`;
+    applyVisualTheme();
+  };
+
+  // Hold Space or button to peek modern map
+  const peekBtn = $("#btn-peek");
+  const setPeek = (on) => {
+    if (state.peeking === on) return;
+    state.peeking = on;
+    peekBtn.classList.toggle("active", on);
+    applyVisualTheme();
+  };
+  peekBtn.onmousedown = () => setPeek(true);
+  peekBtn.onmouseup = () => setPeek(false);
+  peekBtn.onmouseleave = () => setPeek(false);
+  peekBtn.ontouchstart = () => setPeek(true);
+  peekBtn.ontouchend = () => setPeek(false);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && document.activeElement?.tagName !== "INPUT") {
+      e.preventDefault();
+      setPeek(true);
+    } else if (e.key === "Escape") {
+      closeDrawer();
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") setPeek(false);
+  });
+
+  $("#btn-random").onclick = () => {
+    const pool = filteredSites.length ? filteredSites : allSites;
+    if (!pool.length) return;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    selectSite(pick.properties.id, true);
+  };
+
+  $("#btn-close-drawer").onclick = closeDrawer;
+  $("#btn-zoom-site").onclick = () => {
+    if (!state.selectedId) return;
+    const f = siteById.get(state.selectedId);
+    if (f) map.flyTo({ center: f.geometry.coordinates, zoom: 9.2, speed: 1.3 });
+  };
+  $("#btn-layout-mode").onclick = (e) => {
+    state.verticalReading = !state.verticalReading;
+    e.target.classList.toggle("active", state.verticalReading);
+    e.target.textContent = state.verticalReading ? "横排阅读" : "竖排雅读";
+    $("#d-poems").classList.toggle("vertical", state.verticalReading);
+  };
+
+  $("#btn-tour-prev").onclick = () => goTourStep(state.tourIndex - 1);
+  $("#btn-tour-next").onclick = () => goTourStep(state.tourIndex + 1);
+  $("#btn-tour-exit").onclick = exitTour;
+
+  // Layer toggles
+  const LAYER_GROUPS = {
+    hillshade: ["dem-hillshade"],
+    rivers: ["rivers-t1", "rivers-t2", "rivers-t3", "rivers-canal"],
+    lakes: ["lakes-fill", "lakes-outline"],
+    mountains: ["mountain-ranges-line", "mountain-ranges-label", "great-wall-base", "great-wall-crenel"],
+    provinces: ["qing-prov-fill", "qing-prov-border"],
+    prefectures: ["qing-pref-border"],
+    all_seats: ["qing-all-seats-dot", "qing-all-seats-label"],
+    modern_yellow: ["modern-yellow-river"],
+    geo_labels: ["geo-labels-layer", "qing-prov-labels"],
+  };
+  $$('input[data-layer]').forEach((cb) => {
+    cb.onchange = () => {
+      const vis = cb.checked ? "visible" : "none";
+      (LAYER_GROUPS[cb.dataset.layer] || []).forEach((lid) => {
+        if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", vis);
+      });
+    };
+  });
+
+  // Export downloads
+  $("#dl-history-map").onclick = () =>
+    downloadExport(HISTORY_MAP_URL, window.__EMBEDDED_HISTORY_MAP__ || null, "qing_shanchuan_poetry.history-map.json");
+  $("#dl-geojson").onclick = () =>
+    downloadExport(GEOJSON_URL, pkg?.sites || null, "qing_shanchuan_poetry.geojson");
+  $("#dl-full-json").onclick = () => downloadJSON(pkg, "qing_shanchuan_poetry.json");
+}
+
+// ===== Map Load & Data Binding =====
+map.on("load", async () => {
+  registerClassicalIcons(map);
+  wireUIEvents();
+
+  try {
+    if (window.__EMBEDDED_PACKAGE__) {
+      pkg = window.__EMBEDDED_PACKAGE__;
+    } else {
+      const res = await fetch(DATA_URL);
+      pkg = await res.json();
+    }
+
+    allSites = pkg.sites.features;
+    siteById = new Map(allSites.map((f) => [f.properties.id, f]));
+
+    // Populate all vector geographic layers
+    Object.entries(pkg.layers).forEach(([key, fc]) => {
+      if (map.getSource(key)) map.getSource(key).setData(fc);
+    });
+
+    populateUI();
+    applyFilters();
+    applyVisualTheme();
+  } catch (err) {
+    console.error("Failed to load poetry atlas data:", err);
+    $("#site-list").innerHTML = `<div style="padding:16px;color:#b4362a;">未能加载山川诗词数据包：${escapeHtml(err.message)}</div>`;
+  }
+
+  // Hover & click interaction on Curated Poetry Sites
+  map.on("mouseenter", "sites-symbol", (e) => {
+    map.getCanvas().style.cursor = "pointer";
+    const f = e.features?.[0];
+    if (!f) return;
+    const p = siteById.get(f.properties.id)?.properties;
+    if (!p) return;
+    const catMeta = pkg.categories[p.category];
+    hoverPopup
+      .setLngLat(f.geometry.coordinates)
+      .setHTML(`
+        <div class="pop-head">
+          <span class="pop-title">${escapeHtml(p.name)}</span>
+          <span class="pop-cat" style="background:${catMeta?.color || "#b4362a"}">${escapeHtml(catMeta?.short || "")}</span>
+        </div>
+        <div class="pop-qing">${escapeHtml(p.qing_province)} · ${escapeHtml(p.qing_prefecture)}</div>
+        <div class="pop-quote">「${escapeHtml(p.lead_famous_line)}」<br/><small style="color:#7d623b;">—— ${escapeHtml(p.lead_author)}</small></div>
+        <div class="pop-foot">收录 ${p.poem_count} 首诗词 · 点击展卷赏析 →</div>
+      `)
+      .addTo(map);
+  });
+
+  map.on("mouseleave", "sites-symbol", () => {
+    map.getCanvas().style.cursor = "";
+    hoverPopup.remove();
+  });
+
+  map.on("click", "sites-symbol", (e) => {
+    const f = e.features?.[0];
+    if (f) selectSite(f.properties.id, true);
+  });
+
+  // Hover tooltip on background 301 CHGIS 1820 Qing Prefecture Seats
+  map.on("mouseenter", "qing-all-seats-dot", (e) => {
+    map.getCanvas().style.cursor = "pointer";
+    const f = e.features?.[0];
+    if (!f) return;
+    const p = f.properties;
+    hoverPopup
+      .setLngLat(f.geometry.coordinates)
+      .setHTML(`
+        <div class="pop-head"><span class="pop-title">${escapeHtml(p.name)}</span></div>
+        <div class="pop-qing">清嘉庆二十五年（1820）· ${escapeHtml(p.province)} ${escapeHtml(p.type)}</div>
+        <div style="font-size:11.5px;color:#555;">今地：${escapeHtml(p.modern || "—")}</div>
+      `)
+      .addTo(map);
+  });
+  map.on("mouseleave", "qing-all-seats-dot", () => {
+    map.getCanvas().style.cursor = "";
+    hoverPopup.remove();
+  });
+
+  // Live WGS-84 coordinates HUD
+  map.on("mousemove", (e) => {
+    const { lng, lat } = e.lngLat;
+    $("#coords-hud").textContent = `东经 ${lng.toFixed(2)}° · 北纬 ${lat.toFixed(2)}° · 缩放 ${map.getZoom().toFixed(1)}`;
+  });
+});

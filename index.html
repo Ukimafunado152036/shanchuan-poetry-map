@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>大清山川府州 · 历代诗词舆图（中国山川诗词地图系列 · 第一卷）</title>
+  <link rel="stylesheet" href="./assets/maplibre-gl.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="收起 / 展开左侧图志栏" aria-label="切换侧栏">☰</button>
+        <div class="seal-chop" aria-hidden="true">山川<br/>诗图</div>
+        <div class="brand-text">
+          <strong id="map-title">大清山川府州 · 历代诗词舆图</strong>
+          <small id="map-subtitle">清嘉庆二十五年（1820）府州山川水系 × 先秦至清代诗词地理全览</small>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <label class="ctrl-pill" title="切换山川舆图视觉风格">
+          <span>图风</span>
+          <select id="theme-select">
+            <option value="qinglv" selected>青绿山水</option>
+            <option value="shuimo">水墨舆图</option>
+            <option value="osm">现代 OSM</option>
+            <option value="satellite">卫星影像</option>
+          </select>
+        </label>
+
+        <button id="btn-3d" class="btn-ghost" title="开启真实高程 3D 立体山川地形视角">3D 山川</button>
+
+        <label class="ctrl-pill" title="叠透现代地图对照古今山川河道">
+          <span>今图对照 <b id="modern-opacity-val">0%</b></span>
+          <input id="modern-opacity" type="range" min="0" max="100" value="0" />
+        </label>
+
+        <button id="btn-peek" class="btn-ghost" title="按住键盘空格键快速透视现代中国地图">按住看今图 (Space)</button>
+        <button id="btn-random" class="btn-gold" title="随机飞往一处中国山川名胜赏读诗词">随机漫游</button>
+      </div>
+    </header>
+
+    <div id="workspace">
+      <aside id="sidebar">
+        <div class="stats-strip">
+          <div class="stat-cell"><strong id="st-sites">156</strong><span>名胜府州</span></div>
+          <div class="stat-cell"><strong id="st-poems">239</strong><span>历代诗词</span></div>
+          <div class="stat-cell"><strong id="st-seats">301</strong><span>清代治所</span></div>
+          <div class="stat-cell"><strong id="st-rivers">2458</strong><span>1820水系</span></div>
+        </div>
+
+        <div class="search-box">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="搜府州、古称(金陵/长安/巴陵)、诗人(李白/苏轼)、名句…"
+            autocomplete="off"
+          />
+          <button id="btn-clear-search" class="clear-btn" hidden title="清空检索">✕</button>
+        </div>
+
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="explore">名胜检索</button>
+          <button class="tab" data-tab="tours">诗路漫游</button>
+          <button class="tab" data-tab="layers">山川图层</button>
+          <button class="tab" data-tab="about">导出图志</button>
+        </nav>
+
+        <!-- Tab 1: Explore & Filter -->
+        <section id="tab-explore" class="tab-panel active">
+          <div class="filter-block">
+            <div class="filter-head"><span>地标分类</span><button id="btn-reset-filters" class="link-btn">重置筛选</button></div>
+            <div id="cat-chips" class="chip-row"></div>
+          </div>
+
+          <div class="filter-block">
+            <div class="filter-head"><span>诗词朝代</span><span id="filter-count" class="muted">显示全部</span></div>
+            <div id="era-chips" class="chip-row"></div>
+          </div>
+
+          <div class="filter-block compact-row">
+            <label class="region-label" for="region-select">地理分区</label>
+            <select id="region-select" class="select-full">
+              <option value="all">全国十二地理大区（全部）</option>
+            </select>
+          </div>
+
+          <div id="site-list" class="site-list"></div>
+        </section>
+
+        <!-- Tab 2: Curated Poetic Tours -->
+        <section id="tab-tours" class="tab-panel">
+          <p class="panel-hint">点击任意一条主题漫游线路，地图将绘制金色诗路轨迹并按站导览沿途山川名篇。</p>
+          <div id="tour-list" class="tour-list"></div>
+        </section>
+
+        <!-- Tab 3: Layers & Quick Regions -->
+        <section id="tab-layers" class="tab-panel">
+          <div class="card">
+            <h3>快速飞往九州山川</h3>
+            <div id="region-jumps" class="jump-grid"></div>
+          </div>
+
+          <div class="card">
+            <h3>清代 1820 山川与舆图图层</h3>
+            <div class="toggle-list">
+              <label><input type="checkbox" data-layer="hillshade" checked /> <i class="sw sw-dem"></i> 真实山体晕渲（青绿/水墨 DEM）</label>
+              <label><input type="checkbox" data-layer="rivers" checked /> <i class="sw sw-river"></i> 清代 1820 历史水系与京杭大运河</label>
+              <label><input type="checkbox" data-layer="lakes" checked /> <i class="sw sw-lake"></i> 清代 1820 历史湖泊（八百里洞庭等）</label>
+              <label><input type="checkbox" data-layer="mountains" checked /> <i class="sw sw-mtn"></i> 中华主要山脉脊线与万里长城</label>
+              <label><input type="checkbox" data-layer="provinces" checked /> <i class="sw sw-prov"></i> 清代 1820 省界与边疆辖区（26区）</label>
+              <label><input type="checkbox" data-layer="prefectures" /> <i class="sw sw-pref"></i> 清代 1820 府州区划边界（314府州）</label>
+              <label><input type="checkbox" data-layer="all_seats" /> <i class="sw sw-seat"></i> 清代全部府州治所底标（301治所）</label>
+              <label><input type="checkbox" data-layer="modern_yellow" /> <i class="sw sw-yellow"></i> 叠画黄河咸丰五年（1855）改道今道</label>
+              <label><input type="checkbox" data-layer="geo_labels" checked /> <i class="sw sw-lbl"></i> 省区、江河、四海与高原注记</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 4: Export & Series Info -->
+        <section id="tab-about" class="tab-panel">
+          <div class="card">
+            <h3>系列卷次与数据导出</h3>
+            <p class="about-text">
+              本图为<strong>「中国山川府州与诗词舆图系列 · 第一卷」</strong>：地理行政区划与水系锚定<strong>清嘉庆二十五年（1820）</strong>，汇聚先秦两汉、魏晋南北朝、唐、宋、元明清历代经典诗词。
+            </p>
+            <div class="export-actions">
+              <button id="dl-history-map" class="btn-primary-full">导出 .history-map.json（直通绘图台）</button>
+              <button id="dl-geojson" class="btn-secondary-full">导出标准 WGS-84 .geojson</button>
+              <button id="dl-full-json" class="btn-secondary-full">导出完整诗词舆图数据包 .json</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>地理与文献底本说明</h3>
+            <ul class="about-list">
+              <li><strong>1820 疆域府州与水系湖泊</strong>：哈佛-复旦 CHGIS v6（1820 清嘉庆二十五年复原数据，已从西安80高斯投影精确转至 WGS-84）。</li>
+              <li><strong>海岸线与地形晕渲</strong>：Natural Earth 1:10m 物理底图 + AWS Open Data Terrarium 全球真实高程瓦片（免 Token）。</li>
+              <li><strong>历史河道彩蛋</strong>：1820 年时黄河尚未于咸丰五年（1855）铜瓦厢决口北徙，仍循明清苏北故道入黄海；可在“山川图层”勾选今道对照变迁。</li>
+              <li><strong>快捷键</strong>：按住 <code>Space</code> 透视现代地图；按 <code>Esc</code> 关闭诗词赏析卷。</li>
+            </ul>
+          </div>
+        </section>
+      </aside>
+
+      <main id="map-stage">
+        <div id="map"></div>
+
+        <!-- Tour Progress Floating Banner -->
+        <div id="tour-banner" class="tour-banner" hidden>
+          <div class="tour-banner-left">
+            <span class="tour-badge">诗路漫游</span>
+            <strong id="tour-banner-title"></strong>
+            <span id="tour-banner-step" class="tour-step-tag"></span>
+          </div>
+          <div class="tour-banner-actions">
+            <button id="btn-tour-prev" class="btn-mini">← 上一站</button>
+            <button id="btn-tour-next" class="btn-mini btn-mini-gold">下一站 →</button>
+            <button id="btn-tour-exit" class="btn-mini">退出</button>
+          </div>
+        </div>
+
+        <!-- Classical Map Legend -->
+        <div id="map-legend">
+          <div class="legend-title">舆图图例</div>
+          <div class="legend-grid">
+            <span><i class="lg-dot lg-prefecture"></i>清代府州城</span>
+            <span><i class="lg-dot lg-pavilion"></i>名楼亭阁</span>
+            <span><i class="lg-dot lg-temple"></i>名寺观院</span>
+            <span><i class="lg-dot lg-mountain"></i>五岳名山</span>
+            <span><i class="lg-dot lg-water"></i>江河湖津</span>
+            <span><i class="lg-dot lg-pass"></i>雄关古道</span>
+          </div>
+        </div>
+
+        <!-- Coordinates & Zoom HUD -->
+        <div id="coords-hud">东经 108.94° · 北纬 34.26° · 缩放 4.2</div>
+
+        <!-- Right Poetry Appreciation Scroll Drawer -->
+        <aside id="poetry-drawer" aria-hidden="true">
+          <div class="drawer-toolbar">
+            <div class="drawer-tags">
+              <span id="d-cat-badge" class="cat-badge">名楼亭阁</span>
+              <span id="d-region-badge" class="region-badge">荆楚湖广</span>
+            </div>
+            <div class="drawer-controls">
+              <button id="btn-layout-mode" class="btn-mini" title="切换横排 / 古籍竖排阅读">竖排雅读</button>
+              <button id="btn-zoom-site" class="btn-mini" title="拉近细看此地山川地形">拉近山川</button>
+              <button id="btn-close-drawer" class="btn-mini" title="关闭赏析卷 (Esc)">✕</button>
+            </div>
+          </div>
+
+          <div id="drawer-scroll" class="drawer-scroll">
+            <div class="drawer-hero">
+              <div class="hero-title-row">
+                <h2 id="d-name">武昌府 · 黄鹤楼</h2>
+                <span id="d-elev" class="elev-pill" hidden></span>
+              </div>
+              <p id="d-subtitle" class="hero-subtitle"></p>
+            </div>
+
+            <div class="geo-card">
+              <div class="geo-row"><span>清代建置</span><strong id="d-qing"></strong></div>
+              <div class="geo-row"><span>官署沿革</span><span id="d-rank"></span></div>
+              <div class="geo-row"><span>诗史古称</span><div id="d-aliases" class="alias-row"></div></div>
+              <div class="geo-row"><span>今地坐标</span><span id="d-modern"></span></div>
+              <p id="d-summary" class="geo-summary"></p>
+            </div>
+
+            <div class="poems-section-head">
+              <h3>历代诗歌词句赏析</h3>
+              <span id="d-poem-count" class="poem-count-badge"></span>
+            </div>
+
+            <div id="d-poems" class="poems-list"></div>
+
+            <div class="nearby-section">
+              <h4>周边诗史名胜</h4>
+              <div id="d-nearby" class="nearby-grid"></div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <script src="./assets/maplibre-gl.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

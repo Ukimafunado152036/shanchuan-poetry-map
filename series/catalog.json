@@ -1,0 +1,19 @@
+{
+  "series_name": "中国山川府州与诗词舆图系列",
+  "series_en": "ShanChuan Poetry Atlas of China",
+  "version": "1.0",
+  "volumes": [
+    {
+      "id": "qing_all_poetry",
+      "volume": "第一卷",
+      "title": "大清山川府州 · 历代诗词舆图",
+      "subtitle": "清嘉庆二十五年（1820）府州疆域水系 × 先秦至清代经典诗词总览",
+      "dynasty_geo": "清（1820 CHGIS v6 嘉庆二十五年）",
+      "dynasty_poetry": "全时代（先秦两汉 · 魏晋南北朝 · 唐 · 宋 · 元明清）",
+      "data_url": "../outputs/qing_all_poetry/qing_shanchuan_poetry.json",
+      "history_map_url": "../outputs/qing_all_poetry/qing_shanchuan_poetry.history-map.json",
+      "geojson_url": "../outputs/qing_all_poetry/qing_shanchuan_poetry.geojson",
+      "status": "ready"
+    }
+  ]
+}
