@@ -187,6 +187,7 @@ def build() -> None:
     # Load processed China + Qing 1820 layers
     geo_layers = {
         "east_asia_land": load_geo("east_asia_land.geojson"),
+        "physical_relief": load_geo("china_physical_relief.geojson"),
         "qing_provinces": load_geo("qing_1820_provinces.geojson"),
         "qing_province_labels": load_geo("qing_1820_province_labels.geojson"),
         "qing_prefectures": load_geo("qing_1820_prefectures.geojson"),

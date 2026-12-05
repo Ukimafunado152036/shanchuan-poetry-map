@@ -362,7 +362,7 @@ html, body, #app {
 .lg-pass { background: var(--pass-slate); }
 
 #coords-hud {
-  position: absolute; right: 14px; bottom: 14px;
+  position: absolute; left: 14px; top: 12px;
   background: rgba(23, 39, 41, 0.84); color: #efe7d2;
   font-size: 11.5px; padding: 4px 10px; border-radius: 5px;
   border: 1px solid rgba(231,207,160,0.3);
